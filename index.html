@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Keyless — typing data collection</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="src/collect/collect.css" />
+</head>
+<body class="collect">
+  <header class="c-top">
+    <div class="brand">⌨︎ <b>Keyless</b> <span class="muted">typing data collection</span></div>
+    <div class="c-status" id="c-status"></div>
+  </header>
+
+  <main class="c-main">
+    <!-- 1. About & consent -->
+    <section class="c-step" data-step="intro">
+      <div class="c-card">
+        <h2>Help train a camera keyboard</h2>
+        <p>Keyless is a keyboard that works by watching your hands with a webcam. To make it
+          accurate we need examples of real people typing. You'll type some short everyday
+          passages on a normal keyboard for about <b>10 minutes</b> while your webcam watches your hands.</p>
+        <div class="c-box">
+          <b>What gets saved</b>
+          <ul>
+            <li>Your hand positions as 21 points per hand, about 30 times a second.
+              <b>Not your face or room</b>, just the points, unless you tick the video box below.</li>
+            <li>Which key you pressed and when, while typing the passages shown. Nothing else you type, ever.</li>
+            <li>The details you fill in below. Use a nickname if you like.</li>
+          </ul>
+          When you finish, it's submitted automatically to the Keyless research database.
+        </div>
+
+        <div class="c-form">
+          <label>Nickname (optional)
+            <input id="f-alias" maxlength="32" placeholder="e.g. sam" autocomplete="off" />
+          </label>
+          <label>How do you type?
+            <select id="f-style">
+              <option value="">Choose…</option>
+              <option value="touch">Touch typing (home row, all fingers, without looking)</option>
+              <option value="hybrid">Hybrid (own finger system, mostly without looking)</option>
+              <option value="few-fingers-look">A few fingers, often looking at the keys</option>
+              <option value="other">Something else</option>
+            </select>
+          </label>
+          <label>Writing hand
+            <select id="f-hand">
+              <option value="right">Right-handed</option>
+              <option value="left">Left-handed</option>
+              <option value="both">Ambidextrous</option>
+            </select>
+          </label>
+          <label>Keyboard
+            <select id="f-keyboard">
+              <option value="external-full">External, full size</option>
+              <option value="external-compact">External, compact / laptop style</option>
+              <option value="external-mechanical">External, mechanical</option>
+              <option value="laptop">Laptop's own keyboard</option>
+            </select>
+          </label>
+          <label>Layout
+            <select id="f-layout">
+              <option value="qwerty-us">QWERTY (US)</option>
+              <option value="qwerty-uk">QWERTY (UK)</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <label>Camera
+            <select id="f-camera">
+              <option value="laptop">Laptop's built-in webcam</option>
+              <option value="external-webcam">External webcam</option>
+              <option value="phone">Phone used as a webcam</option>
+            </select>
+          </label>
+          <label class="inline"><input type="checkbox" id="f-video" /> Also save the camera <b>video</b> (shows your hands and
+            whatever else is in view; helps build better models later)</label>
+          <label class="inline"><input type="checkbox" id="f-consent" /> I understand what is saved and agree to share it to train Keyless.</label>
+        </div>
+        <div class="c-actions">
+          <button class="primary" id="btn-intro-next" disabled>Next: camera setup</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Camera setup -->
+    <section class="c-step hidden" data-step="setup">
+      <div class="c-card wide">
+        <h2>Set up the camera</h2>
+        <div class="c-setup">
+          <div class="c-video">
+            <video id="video" playsinline muted></video>
+            <canvas id="overlay"></canvas>
+            <div class="c-video-msg" id="video-msg">Starting camera…</div>
+          </div>
+          <div class="c-side">
+            <p>Put your hands on the keyboard as if you're about to type. The camera should see
+              <b>both hands and all ten fingertips</b>, from the front and a little above.</p>
+            <ul class="c-tips muted small">
+              <li>Laptop webcam: put an external keyboard in front of the laptop, close enough that your fingers are in view.</li>
+              <li>Light your hands evenly. Dim light makes the camera drop frames.</li>
+              <li>Short sleeves or pushed-up sleeves help.</li>
+              <li>iPhone as webcam (Continuity Camera): lock the phone, mount it sideways, keep it near the Mac.
+                The page switches to it when it appears, or pick it below.</li>
+            </ul>
+            <label class="small">Camera <select id="cam-select"></select></label>
+            <div class="c-checks" id="checks">
+              <div data-check="hands"><i></i>Both hands visible</div>
+              <div data-check="tips"><i></i>Fingertips inside the picture</div>
+              <div data-check="fps"><i></i>Smooth video (≥ 24 fps)</div>
+              <div data-check="light"><i></i>Enough light</div>
+            </div>
+            <div class="c-actions">
+              <button id="btn-setup-back">Back</button>
+              <button class="primary" id="btn-setup-next" disabled>Start typing</button>
+            </div>
+            <p class="muted small" id="setup-note"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Typing session -->
+    <section class="c-step hidden" data-step="type">
+      <div class="c-session">
+        <div class="c-session-top">
+          <div class="c-progress"><div id="goal-bar"></div></div>
+          <div class="c-stats mono small" id="session-stats"></div>
+          <div class="c-btns">
+            <button id="btn-pause">Pause</button>
+            <button class="primary" id="btn-finish">Finish &amp; save</button>
+          </div>
+        </div>
+        <div class="c-still hidden" id="still">
+          <div class="c-still-title">Rest your fingers on the keys and hold still</div>
+          <div class="c-still-count mono" id="still-count">5</div>
+        </div>
+        <div class="c-passage-wrap" id="passage-wrap">
+          <div class="muted small" id="passage-label"></div>
+          <div class="c-passage" id="passage"></div>
+          <div class="muted small c-hint" id="type-hint">Type the text above at your normal speed. Mistakes are fine, fix them or keep going, whatever you'd normally do.</div>
+        </div>
+        <div class="c-mini">
+          <video id="mini" playsinline muted></video>
+          <canvas id="mini-overlay"></canvas>
+          <div class="c-mini-warn hidden" id="mini-warn"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Done -->
+    <section class="c-step hidden" data-step="done">
+      <div class="c-card">
+        <h2>Thank you!</h2>
+        <div id="done-summary"></div>
+        <div class="c-actions left" id="done-actions"></div>
+        <p class="muted small" id="done-note"></p>
+        <div class="c-actions">
+          <button id="btn-again">Type more (new session)</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast hidden" id="toast"></div>
+  <script type="module" src="src/collect/collect.js"></script>
+</body>
+</html>
