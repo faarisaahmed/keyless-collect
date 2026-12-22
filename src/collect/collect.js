@@ -13,6 +13,7 @@ import { submitSession, dbConfigured } from './submit.js';
 const $ = (id) => document.getElementById(id);
 const GOAL_MS = 10 * 60 * 1000;
 const STILL_MS = 5000;
+const MIN_KEYS = 50;
 const TIPS = [4, 8, 12, 16, 20];
 const BONES = [
   [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12],
@@ -137,6 +138,17 @@ tracker.watchForPhone(
   },
 );
 
+/**
+ * Camera details that are safe to save. The raw name must never be saved: phones are
+ * usually called "<real name>'s iPhone", and device ids identify a browser.
+ */
+function safeCamera(info) {
+  if (!info) return null;
+  const l = info.label || '';
+  const type = /desk view/i.test(l) ? 'iphone-desk-view' : /iphone|continuity/i.test(l) ? 'iphone' : /facetime|built-?in|integrated/i.test(l) ? 'built-in' : 'other';
+  return { type, width: info.width, height: info.height, fps: info.fps };
+}
+
 /** Run tracking on a (visible) video element, drawing landmarks on its canvas. */
 function trackOn(el, canvas) {
   if (el.srcObject !== tracker.stream) {
@@ -149,7 +161,14 @@ function trackOn(el, canvas) {
   const cb = (now, meta) => {
     if (gen !== loopGen) return;
     let t = now;
-    if (meta && meta.captureTime && Math.abs(meta.captureTime - now) < 1000) t = meta.captureTime;
+    // Not every browser reports when a frame was captured. The fallback is later by the
+    // camera's delay, so count which clock was used: training has to know.
+    const captured = !!(meta && meta.captureTime && Math.abs(meta.captureTime - now) < 1000);
+    if (captured) t = meta.captureTime;
+    if (session && session.recording && !session.paused) {
+      session.clock[captured ? 'capture' : 'callback']++;
+      if (captured) session.clock.delaySum += now - t;
+    }
     try {
       onFrame(t, canvas);
     } catch (e) {
@@ -163,6 +182,7 @@ function trackOn(el, canvas) {
 function onFrame(t, canvas) {
   const frame = tracker.detect(t);
   if (!frame) return;
+  q.lastFrameAt = performance.now();
   if (q.lastT) {
     const inst = 1000 / Math.max(1, t - q.lastT);
     q.fps = q.fps ? q.fps * 0.93 + inst * 0.07 : inst;
@@ -306,7 +326,7 @@ function startSession() {
   rec.start({
     kind: `collect-${p.alias.replace(/[^A-Za-z0-9_-]/g, '') || 'anon'}`,
     participant: p,
-    camera: camInfo,
+    camera: safeCamera(camInfo),
     tracker: { delegate: tracker.delegate },
     screen: { dpr: window.devicePixelRatio },
     seed,
@@ -330,6 +350,7 @@ function startSession() {
     keyCount: 0,
     typedChars: 0,
     typingMs: 0,
+    clock: { capture: 0, callback: 0, delaySum: 0 },
     still: null,
     media: null,
     chunks: [],
@@ -337,9 +358,22 @@ function startSession() {
   };
   if (form.video.checked && isLocal) startVideo();
   show('type');
+  q.lastFrameAt = performance.now();
   trackOn(mini, $('mini-overlay'));
   startStill();
 }
+
+// Keys without hand data are useless, so stop if the camera does (e.g. an iPhone that
+// disconnects) instead of letting someone type on for nothing.
+setInterval(() => {
+  if (step !== 'type' || !session || !session.recording || session.paused || document.hidden) return;
+  if (performance.now() - q.lastFrameAt < 2500) return;
+  setPaused(true);
+  const ended = !tracker.stream || tracker.stream.getVideoTracks().every((t) => t.readyState === 'ended');
+  $('type-hint').textContent = ended
+    ? 'The camera disconnected, so recording is paused. Click “Finish & save” to keep what you typed so far, then start another session.'
+    : 'The camera stopped sending pictures, so recording is paused. Check it, then click Resume.';
+}, 500);
 
 function startVideo() {
   const mimeType = pickMime();
@@ -467,6 +501,7 @@ window.addEventListener(
 function setPaused(p) {
   if (!session || session.paused === p) return;
   session.paused = p;
+  if (!p) q.lastFrameAt = performance.now();
   const segs = session.rec.data.segments;
   if (p) segs.push({ type: 'pause', t0: performance.now(), t1: null });
   else {
@@ -517,6 +552,8 @@ async function finishSession() {
   }
   const data = session.rec.stop('');
   const s = session;
+  const nCap = s.clock.capture;
+  data.meta.clock = { capture: nCap, callback: s.clock.callback, meanDelayMs: nCap ? Math.round((s.clock.delaySum / nCap) * 10) / 10 : null };
   data.summary = {
     activeMs: Math.round(s.activeMs),
     frames: s.frames,
@@ -619,6 +656,11 @@ function renderDone(data, videoBlob) {
     }
   };
 
+  if (sm.keys < MIN_KEYS || !sm.frames) {
+    session.saved = true; // nothing worth keeping
+    note.textContent = 'That session was too short to be useful, so it was not submitted. Click below to try again.';
+    return;
+  }
   if (isLocal) {
     // Running on the Keyless computer itself: save into recordings/ (and the database).
     addDownloads(false);
